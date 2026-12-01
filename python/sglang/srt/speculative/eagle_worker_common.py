@@ -195,6 +195,7 @@ def accept_draft_tree(
     if (
         envs.SGLANG_ENABLE_NV_MEGA_RUNTIME_OPTIMIZATION.get()
         and not verify.facts.custom_logit_processor
+        and getattr(logits_output, "target_predict_ids", None) is None
     ):
         # Without its forced length on the device, eagle_sample would leave the fused
         # chain for the tree kernels and draw the length on the host instead.
@@ -869,7 +870,7 @@ def run_eagle_verify(
     # they skip the c128 cleanup below, so not for a KV pool that needs it.
     post = (
         None
-        if post_verify_graphs is None or clears_c128
+        if post_verify_graphs is None or clears_c128 or getattr(logits_output, "target_predict_ids", None) is not None
         else post_verify_graphs.run(
             batch=batch,
             verify_input=verify_input,

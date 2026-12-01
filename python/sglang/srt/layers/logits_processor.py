@@ -311,6 +311,9 @@ class LogitsProcessorOutput:
     # Scheduler-local output copied alongside the ordinary generation result.
     auxiliary_device_output: Optional[DeviceAuxiliaryOutput] = None
 
+    # Greedy speculative Verify may return one token ID per row.
+    target_predict_ids: Optional[torch.Tensor] = None
+
     def own_customized_info(self) -> None:
         """Copy this forward's typed customized_info rows to the host.
 

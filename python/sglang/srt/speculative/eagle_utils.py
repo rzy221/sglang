@@ -790,6 +790,25 @@ def _sharded_sampling_applies(
     )
 
 
+def can_use_precomputed_greedy_ids(batch) -> bool:
+    sampling = batch.sampling_info
+    return (
+        sampling is not None
+        and sampling.facts.all_greedy
+        and not batch.return_logprob
+        and not getattr(batch, "has_grammar", False)
+        and not getattr(sampling, "grammars", None)
+        and not sampling.facts.edits_logits
+        and sampling.step_penalties is None
+        and sampling.logit_bias is None
+        and getattr(sampling, "watermark", None) is None
+        and not getattr(sampling, "return_sampling_masks", None)
+        and not envs.SGLANG_ENABLE_ASYNC_ASSERT.get()
+        and not envs.SGLANG_ENABLE_NAN_LOGITS_CHECK.get()
+        and not envs.SGLANG_SANITIZE_NAN_LOGITS.get()
+    )
+
+
 def eagle_sample(
     verify_input: EagleVerifyInput,
     verify: VerifyStep,
@@ -825,6 +844,38 @@ def eagle_sample(
     bs = len(batch.seq_lens)
     next_token_logits = logits_output.next_token_logits
     vocab_shard = logits_output.next_token_logits_vocab_shard
+    target_ids = getattr(logits_output, "target_predict_ids", None)
+    if target_ids is not None:
+        candidates = verify_input.draft_token.reshape(bs, verify_input.draft_token_num)
+        if (
+            next_token_logits is not None
+            or vocab_shard is not None
+            or verify_input.tree_topk != 1
+            or verify.watermark is not None
+            or verify.grammar_mask is not None
+            or verify.facts.edits_logits
+            or not can_use_precomputed_greedy_ids(batch)
+            or target_ids.dtype != torch.int64
+            or target_ids.shape != (bs * verify_input.draft_token_num,)
+            or target_ids.device != candidates.device
+        ):
+            raise ValueError("precomputed Verify IDs require an unmodified greedy chain")
+        return _tree_accept(
+            verify_input=verify_input,
+            batch=batch,
+            logits_output=logits_output,
+            next_token_logits=None,
+            vocab_shard=None,
+            precomputed_target_ids=target_ids,
+            sampling_info=batch.sampling_info,
+            candidates=candidates,
+            uno_target_max_top_k=None,
+            watermark=False,
+            simulated_acc_len=simulated_acc_len,
+            simulated_acc_len_rng=simulated_acc_len_rng,
+            sparse_bonus_argmax=False,
+            local_keys=None,
+        )
     if vocab_shard is not None and not _sharded_sampling_applies(
         verify_input=verify_input,
         verify=verify,
@@ -865,8 +916,9 @@ def _tree_accept(
     verify_input: EagleVerifyInput,
     batch: ScheduleBatch,
     logits_output: LogitsProcessorOutput,
-    next_token_logits: torch.Tensor,
+    next_token_logits: Optional[torch.Tensor],
     vocab_shard: Optional[VocabShard],
+    precomputed_target_ids: Optional[torch.Tensor] = None,
     sampling_info: SamplingBatchInfo,
     candidates: torch.Tensor,
     uno_target_max_top_k: Optional[int],
@@ -890,7 +942,9 @@ def _tree_accept(
 
     device = batch.device
     bs = len(batch.seq_lens)
-    predict_shape = list(next_token_logits.shape)[:-1]
+    predict_shape = (
+        next_token_logits.shape[:-1] if precomputed_target_ids is None else precomputed_target_ids.shape
+    )
     use_rejection_sampling = get_spec().speculative_use_rejection_sampling
     greedy = _verify_uses_greedy(
         is_all_greedy=sampling_info.facts.all_greedy,
@@ -929,7 +983,7 @@ def _tree_accept(
             logits_output.next_token_logits = next_token_logits
             logits_output.next_token_logits_vocab_shard = vocab_shard = None
     # The generic fused chain acceptance writes every verify output itself.
-    chain = _chain_accept_applies(
+    chain = precomputed_target_ids is None and _chain_accept_applies(
         verify_input=verify_input,
         logits=next_token_logits,
         simulated_acc_len=simulated_acc_len,
@@ -951,11 +1005,9 @@ def _tree_accept(
     target_predict = None
     accept_lens = None
     if greedy:
-        target_predict = (
-            sampling_argmax(next_token_logits)
-            if sharded_predict is None
-            else sharded_predict
-        )
+        target_predict = precomputed_target_ids
+        if target_predict is None:
+            target_predict = sampling_argmax(next_token_logits) if sharded_predict is None else sharded_predict
         target_predict = target_predict.reshape(bs, verify_input.draft_token_num)
         if fused_verify:
             accept_lens, accept_index = _chain_accept(
