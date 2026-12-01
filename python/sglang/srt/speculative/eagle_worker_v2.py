@@ -192,6 +192,7 @@ class EagleDraftWorker(EagleDraftWorkerBase):
         eagle_megakernel.STOCK_EAGLE_DRAFT_RUNTIME
     )
     _replay_draft_megakernel: Optional[Callable] = None
+    _attach_draft_verify_handoff: Optional[Callable] = None
 
     def __init__(
         self,
@@ -361,6 +362,9 @@ class EagleDraftWorker(EagleDraftWorkerBase):
         )
         self._replay_draft_megakernel = getattr(
             self.draft_runtime, "replay_draft_graph", None
+        )
+        self._attach_draft_verify_handoff = getattr(
+            self.draft_runtime, "attach_verify_handoff", None
         )
 
     def init_cuda_graphs(self):
@@ -873,6 +877,8 @@ class EagleDraftWorker(EagleDraftWorkerBase):
             # Verify and draft extend write the window the draft planned.
             verify_input.iteration_ids = iteration_ids
             verify_input.prepared_out_cache_loc = iteration_ids.write_virtual
+        if chain is not None and self._attach_draft_verify_handoff is not None:
+            self._attach_draft_verify_handoff(draft_input, verify_input)
         if with_topology:
             # PP+spec relays the tree so every stage rebuilds the same verify
             # input; the mask build needs the topology this one was built from.

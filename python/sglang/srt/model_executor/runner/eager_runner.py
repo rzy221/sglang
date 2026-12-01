@@ -263,7 +263,24 @@ class EagerRunner(BaseRunner):
         kwargs = model_runner._extend_forward_kwargs(forward_batch, pp_proxy_tensors)
 
         original_batch = forward_batch
-        forward_batch = self.load_batch(forward_batch, pp_proxy_tensors)
+        npu_binding = getattr(model_runner, "npu_binding", None)
+        prepare_target_verify = getattr(npu_binding, "prepare_target_verify", None)
+        provider_has_metadata = False
+        if (
+            prepare_target_verify is not None
+            and getattr(npu_binding, "preserve_eager_verify_inputs", False)
+            and forward_batch.forward_mode.is_target_verify()
+            and pp_proxy_tensors is None
+            and not is_cp_active(forward_batch)
+        ):
+            # An admitted provider may reuse the request-owned Verify window in
+            # its Draft/Extend graph. Preserve tensor identity across the handoff.
+            forward_batch = replace(original_batch)
+            provider_has_metadata = prepare_target_verify(
+                forward_batch, original_batch=original_batch
+            )
+        if not provider_has_metadata:
+            forward_batch = self.load_batch(original_batch, pp_proxy_tensors)
         if mixed_as_extend:
             forward_batch.eager_mixed_as_extend = True
 
@@ -271,9 +288,7 @@ class EagerRunner(BaseRunner):
         if cp_active:
             prepare_cp_forward(forward_batch)
 
-        npu_binding = getattr(model_runner, "npu_binding", None)
-        prepare_target_verify = getattr(npu_binding, "prepare_target_verify", None)
-        provider_has_metadata = (
+        provider_has_metadata = provider_has_metadata or (
             not cp_active
             and prepare_target_verify is not None
             and forward_batch.forward_mode.is_target_verify()
