@@ -802,7 +802,7 @@ def can_use_precomputed_greedy_ids(batch) -> bool:
         and sampling.step_penalties is None
         and sampling.logit_bias is None
         and getattr(sampling, "watermark", None) is None
-        and not getattr(sampling, "return_sampling_masks", None)
+        and sampling.sampling_mask_batch_indices is None
         and not envs.SGLANG_ENABLE_ASYNC_ASSERT.get()
         and not envs.SGLANG_ENABLE_NAN_LOGITS_CHECK.get()
         and not envs.SGLANG_SANITIZE_NAN_LOGITS.get()
