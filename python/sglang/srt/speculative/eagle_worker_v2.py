@@ -1864,6 +1864,11 @@ class EAGLEWorkerV2(BaseSpecWorker):
             did_publish = False
             before_state_commit = None
             if stage_draft is not None and on_publish is not None:
+                prepare_draft = getattr(
+                    self.draft_worker.draft_runtime, "prepare_draft_before_verify", None
+                )
+                if prepare_draft is not None:
+                    prepare_draft(batch, verify_input)
 
                 def before_state_commit(batch, verify_batch, accept, logits, lengths):
                     def publish():
