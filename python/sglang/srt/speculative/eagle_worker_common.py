@@ -76,9 +76,15 @@ def bind_eagle_runtime_hooks(
 ) -> Any:
     """Bind once after target initialization and before any EAGLE graph capture."""
     # Without a target model there is nothing to bind; the stock hooks apply.
-    model = getattr(target_worker.model_runner, "model", None)
+    runner = target_worker.model_runner
+    model = getattr(runner, "model", None)
     if model is None:
         return STOCK_SPECULATIVE_RUNTIME_HOOKS
+    npu_binding = getattr(runner, "npu_binding", None)
+    bind_npu = getattr(npu_binding, "bind_speculative_runtime_hooks", None)
+    if bind_npu is not None:
+        return bind_npu(target_worker, STOCK_SPECULATIVE_RUNTIME_HOOKS)
+
     from sglang.srt.kernel_plugins.nvidia.binding import (
         bind_speculative_runtime_hooks,
     )
