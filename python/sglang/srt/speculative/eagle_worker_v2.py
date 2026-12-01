@@ -193,6 +193,7 @@ class EagleDraftWorker(EagleDraftWorkerBase):
     )
     _replay_draft_megakernel: Optional[Callable] = None
     _attach_draft_verify_handoff: Optional[Callable] = None
+    _build_owned_verify_input: Optional[Callable] = None
 
     def __init__(
         self,
@@ -365,6 +366,9 @@ class EagleDraftWorker(EagleDraftWorkerBase):
         )
         self._attach_draft_verify_handoff = getattr(
             self.draft_runtime, "attach_verify_handoff", None
+        )
+        self._build_owned_verify_input = getattr(
+            self.draft_runtime, "try_build_owned_verify_input", None
         )
 
     def init_cuda_graphs(self):
@@ -859,20 +863,26 @@ class EagleDraftWorker(EagleDraftWorkerBase):
                     )
                 )
 
-        verify_input = build_eagle_verify_input(
-            batch,
-            draft_input,
-            parent_list,
-            top_scores_index,
-            draft_tokens,
-            draft_probs,
-            target_worker=self.target_worker,
-            topk=self.topk,
-            num_steps=self.speculative_num_steps,
-            num_draft_tokens=self.speculative_num_draft_tokens,
-            tree_mask_mode=self.tree_mask_mode,
-            device=self.device,
-        )
+        verify_input = None
+        if chain is not None and self._build_owned_verify_input is not None:
+            verify_input = self._build_owned_verify_input(
+                batch, draft_input, chain, self.tree_mask_mode
+            )
+        if verify_input is None:
+            verify_input = build_eagle_verify_input(
+                batch,
+                draft_input,
+                parent_list,
+                top_scores_index,
+                draft_tokens,
+                draft_probs,
+                target_worker=self.target_worker,
+                topk=self.topk,
+                num_steps=self.speculative_num_steps,
+                num_draft_tokens=self.speculative_num_draft_tokens,
+                tree_mask_mode=self.tree_mask_mode,
+                device=self.device,
+            )
         if iteration_ids is not None:
             # Verify and draft extend write the window the draft planned.
             verify_input.iteration_ids = iteration_ids
