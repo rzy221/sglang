@@ -885,7 +885,7 @@ class Glm5NextDecoderLayer(nn.Module):
                 hc_post=self.hc_post,
                 hc_ffn_post_pre=(
                     self.hc_ffn_post_pre
-                    if is_cross_layer_mhc_fusion_enabled()
+                    if not is_npu() and is_cross_layer_mhc_fusion_enabled()
                     else None
                 ),
                 is_last_layer=terminal,
