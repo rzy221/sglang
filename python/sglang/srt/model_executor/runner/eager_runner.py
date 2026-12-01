@@ -262,6 +262,7 @@ class EagerRunner(BaseRunner):
         model_runner = self.model_runner
         kwargs = model_runner._extend_forward_kwargs(forward_batch, pp_proxy_tensors)
 
+        original_batch = forward_batch
         forward_batch = self.load_batch(forward_batch, pp_proxy_tensors)
         if mixed_as_extend:
             forward_batch.eager_mixed_as_extend = True
@@ -270,13 +271,22 @@ class EagerRunner(BaseRunner):
         if cp_active:
             prepare_cp_forward(forward_batch)
 
+        npu_binding = getattr(model_runner, "npu_binding", None)
+        prepare_target_verify = getattr(npu_binding, "prepare_target_verify", None)
+        provider_has_metadata = (
+            not cp_active
+            and prepare_target_verify is not None
+            and forward_batch.forward_mode.is_target_verify()
+            and prepare_target_verify(forward_batch, original_batch=original_batch)
+        )
+
         # Target verify can arrive with ``forward_metadata_ready`` set by an
         # upstream/speculative planning step.  That mark does not initialize
         # the final target hybrid backend, and unlike a graph replay eager has
         # no static metadata load to fill the gap.  Re-plan target verify from
         # the final batch every time; eager metadata is intentionally derived
         # directly from the live ``spec_info`` tensors.
-        if (
+        if not provider_has_metadata and (
             forward_batch.needs_forward_metadata_init()
             or cp_active
             or forward_batch.forward_mode.is_target_verify()

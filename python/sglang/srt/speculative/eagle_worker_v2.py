@@ -1463,6 +1463,15 @@ class EagleDraftWorker(EagleDraftWorkerBase):
             num_tokens_per_req=self.speculative_num_draft_tokens,
             num_tokens_for_logprob_per_req=self.speculative_num_draft_tokens,
         )
+        try_extend = getattr(self.draft_runtime, "try_extend_decode", None)
+        if try_extend is not None and try_extend(
+            batch,
+            batch_result,
+            draft_input=draft_extend_input,
+            token_ids=next_token_ids,
+            select_index=select_index,
+        ):
+            return
         # Prepare for draft extend in a separate stream
         if self.plan_stream:
             self.plan_stream.wait_stream(
@@ -1484,6 +1493,15 @@ class EagleDraftWorker(EagleDraftWorkerBase):
             torch.get_device_module(self.device).current_stream().wait_stream(
                 self.plan_stream
             )
+        if try_extend is not None and try_extend(
+            batch,
+            batch_result,
+            draft_input=draft_extend_input,
+            token_ids=next_token_ids,
+            select_index=select_index,
+            forward_batch=forward_batch,
+        ):
+            return
 
         # Run draft extend batch in the main compute stream
         can_run_decode_cuda_graph = (
