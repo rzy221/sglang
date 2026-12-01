@@ -1413,7 +1413,7 @@ def eagle_prepare_for_decode(batch: ScheduleBatch):
     cur_kv_lens, nxt_kv_lens = cur_kv_lens_cpu, nxt_kv_lens_cpu
     # The NPU Megakernel path can use the host lengths on a zero-growth step.
     if (
-        num_needed_tokens > 0
+        num_new_tokens > 0
         or batch.device != "npu"
         or not get_exec().kernel.enable_npu_megakernel
     ):
