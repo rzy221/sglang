@@ -500,6 +500,8 @@ class ReqToTokenPool:
         self.free_slots = list(range(1, self._alloc_size))
         self.req_generation = torch.zeros(self._alloc_size, dtype=torch.int64)
         self._aux_cache: Any = None
+        self._release_observers: list[Callable[[Optional[tuple[int, ...]]], None]] = []
+        self._mamba_release_observers: list[Callable[[Optional[int]], None]] = []
 
     @property
     def row_width(self) -> int:
@@ -557,6 +559,10 @@ class ReqToTokenPool:
             for index in indices:
                 self._aux_cache.free(index)
         self.free_slots.extend(indices)
+        if indices and self._release_observers:
+            slots = tuple(indices)
+            for observe in self._release_observers:
+                observe(slots)
 
     def free(self, req: Req):
         assert req.kv.holds_kv, "request must have req_pool_idx"
@@ -570,6 +576,24 @@ class ReqToTokenPool:
         # row's next request the same generation as its previous one.
         if self._aux_cache is not None:
             self._aux_cache.clear()
+        for observe in self._release_observers:
+            observe(None)
+
+    def observe_releases(
+        self, observe: Callable[[Optional[tuple[int, ...]]], None]
+    ) -> None:
+        """Notify a state borrower after rows are freed, or on full pool clear."""
+        if observe not in self._release_observers:
+            self._release_observers.append(observe)
+
+    def observe_mamba_releases(self, observe: Callable[[Optional[int]], None]) -> None:
+        """Register a callback that finishes outstanding state writes before reuse."""
+        if observe not in self._mamba_release_observers:
+            self._mamba_release_observers.append(observe)
+
+    def before_mamba_release(self, request: Optional[int]) -> None:
+        for observe in self._mamba_release_observers:
+            observe(request)
 
     def attach_aux_cache(self, aux_cache: Any) -> None:
         assert self._aux_cache is None
@@ -1903,6 +1927,7 @@ class HybridReqToTokenPool(ReqToTokenPool):
 
     def clear(self):
         logger.info("Reset HybridReqToTokenPool")
+        self.before_mamba_release(None)
         super().clear()
         self.state.clear()
         self.req_index_to_mamba_index_mapping.zero_()

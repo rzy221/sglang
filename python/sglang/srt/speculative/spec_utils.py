@@ -1277,6 +1277,13 @@ def commit_mamba_states_after_verify(
     else:
         last_correct_step_indices, mamba_steps_to_track = prepared_step_indices
 
+    npu_binding = getattr(model_runner, "npu_binding", None)
+    commit_verify = getattr(npu_binding, "commit_verify", None)
+    if commit_verify is not None and commit_verify(
+        batch, accept_lens, accept_index, last_correct_step_indices, mamba_steps_to_track
+    ):
+        return
+
     built = built_megakernel(model_runner.model)
     if isinstance(built, SupportsRecurrentCommit):
         from sglang.srt.layers.attention.hybrid_linear_attn_backend import (

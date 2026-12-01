@@ -807,7 +807,10 @@ class EagleDraftWorker(EagleDraftWorkerBase):
             if (
                 _is_npu
                 and self._replay_draft_megakernel is not None
-                and isinstance(runner, EAGLEDraftCudaGraphRunner)
+                and (
+                    isinstance(runner, EAGLEDraftCudaGraphRunner)
+                    or getattr(self.draft_runtime, "replay_without_framework_graph", False)
+                )
             ):
                 # Participate in TP admission even if this rank cannot use a graph.
                 shape_key = (
@@ -2329,6 +2332,19 @@ class EAGLEWorkerV2(BaseSpecWorker):
             dw._rebuild_topk1_chain_buffers()
 
     def verify(self, batch: ScheduleBatch, pp_proxy_tensors=None, grammar_barrier=None):
+        try:
+            return self._verify(batch, pp_proxy_tensors, grammar_barrier)
+        except Exception:
+            binding = getattr(self.target_worker.model_runner, "npu_binding", None)
+            cancel = getattr(binding, "cancel_verify", None)
+            if cancel is not None:
+                try:
+                    cancel()
+                except Exception:
+                    logger.exception("NPU view could not release a failed verify window")
+            raise
+
+    def _verify(self, batch: ScheduleBatch, pp_proxy_tensors, grammar_barrier):
         # SGLANG_OPT_SPEC_COMPACT_VERIFY_SAMPLING: the compact top-k branch, when
         # every request allows it, in the post-verify graphs and the eager verify
         max_top_k = compact_verify_max_top_k(batch)

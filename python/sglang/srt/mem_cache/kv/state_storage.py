@@ -263,6 +263,9 @@ class StateStorage:
         it frees here, so an open free group holds them without a copy."""
         mamba_index = req.kv.mamba_pool_idx
         assert mamba_index is not None, "double free? mamba_index is None"
+        before_release = getattr(table, "before_mamba_release", None)
+        if before_release is not None:
+            before_release(req.kv.req_pool_idx)
         self.slots.free(mamba_index.unsqueeze(0), owned=True)
         req.kv.mamba_pool_idx = None
 

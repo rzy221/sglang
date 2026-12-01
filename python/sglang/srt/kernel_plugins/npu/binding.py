@@ -71,6 +71,12 @@ def install_megakernels(runner):
     if any(peer != signature for peer, _, _ in ranks):
         raise RuntimeError(f"NPU megakernel preflight failed: {ranks}")
 
-    npu_binding.build(runner.model)
+    build_runner = getattr(npu_binding, "build_runner", None)
+    if build_runner is None:
+        npu_binding.build(runner.model)
+    else:
+        # A provider that borrows host state can only attach once all TP ranks
+        # have admitted the same role and configuration.
+        build_runner(runner)
     logger.info("NPU megakernel architecture=%s role=%s mode=%s", *signature[:3])
     return npu_binding
