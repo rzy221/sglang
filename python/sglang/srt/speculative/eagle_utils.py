@@ -1408,21 +1408,18 @@ def eagle_prepare_for_decode(batch: ScheduleBatch):
     if batch.seq_lens_cpu is None:
         batch.max_seq_len_host = int(cur_kv_lens_cpu.max())
 
-    # non_blocking H2D: a blocking .to() syncs the schedule stream, which the WAR
-    # barrier has chained to the prev forward -> host stalls a full forward.
-    cur_kv_lens_device = cur_kv_lens_cpu.to(device=batch.device, non_blocking=True)
-    nxt_kv_lens_device = nxt_kv_lens_cpu.to(device=batch.device, non_blocking=True)
-    tree_cache = batch.tree_cache
-    req_to_token_pool = batch.req_to_token_pool
-    req_pool_indices = batch.req_pool_indices
-    reqs = batch.reqs
-    cur_kv_lens = cur_kv_lens_device
-    nxt_kv_lens = nxt_kv_lens_device
+    # The allocator only reads these tensors on device when reserving new
+    # slots. Keep the row-bound check and request bookkeeping on the host.
+    cur_kv_lens, nxt_kv_lens = cur_kv_lens_cpu, nxt_kv_lens_cpu
+    if num_needed_tokens > 0:
+        # A blocking copy would wait behind the previous forward's WAR barrier.
+        cur_kv_lens = cur_kv_lens_cpu.to(device=batch.device, non_blocking=True)
+        nxt_kv_lens = nxt_kv_lens_cpu.to(device=batch.device, non_blocking=True)
     alloc_for_spec_decode(
-        tree_cache,
-        req_to_token_pool,
-        reqs=reqs,
-        req_pool_indices=req_pool_indices,
+        batch.tree_cache,
+        batch.req_to_token_pool,
+        reqs=batch.reqs,
+        req_pool_indices=batch.req_pool_indices,
         cur_kv_lens=cur_kv_lens,
         cur_kv_lens_cpu=cur_kv_lens_cpu,
         nxt_kv_lens=nxt_kv_lens,
