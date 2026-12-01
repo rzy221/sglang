@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import torch
 
@@ -768,6 +768,7 @@ def run_eagle_verify(
     post_verify_graphs: Optional[EaglePostVerifyGraphs] = None,
     simulated_acc_len_rng: Optional[torch.Generator] = None,
     sparse_bonus_argmax: bool = False,
+    before_state_commit: Optional[Callable] = None,
 ) -> GenerationBatchResult:
     """Shared verify step: target-verify forward, sampling, acceptance bookkeeping.
 
@@ -951,6 +952,10 @@ def run_eagle_verify(
         )
     else:
         new_seq_lens = batch.seq_lens + accept_lens
+    if before_state_commit is not None:
+        before_state_commit(
+            batch, verify_forward_batch, accept, logits_output, new_seq_lens
+        )
     if batch.hisparse_coordinator is not None:
         batch.hisparse_coordinator.commit_spec_accept_tokens(
             batch=batch,

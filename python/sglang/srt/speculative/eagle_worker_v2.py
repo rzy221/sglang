@@ -1842,13 +1842,34 @@ class EAGLEWorkerV2(BaseSpecWorker):
                     verify_input: EagleVerifyInput = self.draft_worker.draft(batch)
             assert verify_input.is_verify_input()
             batch.spec_info = verify_input
+            stage_draft = getattr(
+                self.draft_worker.draft_runtime, "stage_draft_before_verify_commit", None
+            )
+            did_publish = False
+            before_state_commit = None
+            if stage_draft is not None and on_publish is not None:
+
+                def before_state_commit(batch, verify_batch, accept, logits, lengths):
+                    def publish():
+                        nonlocal did_publish
+                        on_publish(lengths)
+                        did_publish = True
+
+                    with (
+                        draft_tp_context(self.draft_worker.parallel_layout),
+                        speculative_moe_backend_context(),
+                        speculative_moe_a2a_backend_context(),
+                    ):
+                        stage_draft(batch, verify_batch, accept, logits, publish)
+
             batch_output = self.verify(
                 batch,
                 pp_proxy_tensors=pp_proxy_tensors,
                 grammar_barrier=grammar_barrier,
+                before_state_commit=before_state_commit,
             )
             # Publish before draft_extend so the fence is at verify-end.
-            if on_publish is not None:
+            if on_publish is not None and not did_publish:
                 on_publish(batch_output.new_seq_lens)
             if (
                 self.speculative_num_steps == 0
@@ -2349,9 +2370,15 @@ class EAGLEWorkerV2(BaseSpecWorker):
             )
             dw._rebuild_topk1_chain_buffers()
 
-    def verify(self, batch: ScheduleBatch, pp_proxy_tensors=None, grammar_barrier=None):
+    def verify(
+        self,
+        batch: ScheduleBatch,
+        pp_proxy_tensors=None,
+        grammar_barrier=None,
+        *, before_state_commit=None,
+    ):
         try:
-            return self._verify(batch, pp_proxy_tensors, grammar_barrier)
+            return self._verify(batch, pp_proxy_tensors, grammar_barrier, before_state_commit)
         except Exception:
             binding = getattr(self.target_worker.model_runner, "npu_binding", None)
             cancel = getattr(binding, "cancel_verify", None)
@@ -2362,7 +2389,9 @@ class EAGLEWorkerV2(BaseSpecWorker):
                     logger.exception("NPU view could not release a failed verify window")
             raise
 
-    def _verify(self, batch: ScheduleBatch, pp_proxy_tensors, grammar_barrier):
+    def _verify(
+        self, batch: ScheduleBatch, pp_proxy_tensors, grammar_barrier, before_state_commit
+    ):
         # SGLANG_OPT_SPEC_COMPACT_VERIFY_SAMPLING: the compact top-k branch, when
         # every request allows it, in the post-verify graphs and the eager verify
         max_top_k = compact_verify_max_top_k(batch)
@@ -2384,4 +2413,5 @@ class EAGLEWorkerV2(BaseSpecWorker):
             post_verify_graphs=self._post_verify_graphs,
             simulated_acc_len_rng=self._simulated_acc_len_rng,
             sparse_bonus_argmax=max_top_k is not None,
+            before_state_commit=before_state_commit,
         )
