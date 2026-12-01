@@ -32,7 +32,7 @@ from sglang.srt.layers.sampling_renorm import (
 )
 from sglang.srt.mem_cache.allocation import alloc_for_spec_decode
 from sglang.srt.mem_cache.allocation_sizing import decode_alloc_targets
-from sglang.srt.runtime_context import get_spec
+from sglang.srt.runtime_context import get_exec, get_spec
 from sglang.srt.speculative.sharded_verify import (
     VocabShard,
     gather_full_logits,
@@ -943,7 +943,9 @@ def _tree_accept(
     device = batch.device
     bs = len(batch.seq_lens)
     predict_shape = (
-        next_token_logits.shape[:-1] if precomputed_target_ids is None else precomputed_target_ids.shape
+        list(next_token_logits.shape)[:-1]
+        if precomputed_target_ids is None
+        else precomputed_target_ids.shape
     )
     use_rejection_sampling = get_spec().speculative_use_rejection_sampling
     greedy = _verify_uses_greedy(
@@ -1408,10 +1410,13 @@ def eagle_prepare_for_decode(batch: ScheduleBatch):
     if batch.seq_lens_cpu is None:
         batch.max_seq_len_host = int(cur_kv_lens_cpu.max())
 
-    # The allocator only reads these tensors on device when reserving new
-    # slots. Keep the row-bound check and request bookkeeping on the host.
     cur_kv_lens, nxt_kv_lens = cur_kv_lens_cpu, nxt_kv_lens_cpu
-    if num_needed_tokens > 0:
+    # The NPU Megakernel path can use the host lengths on a zero-growth step.
+    if (
+        num_needed_tokens > 0
+        or batch.device != "npu"
+        or not get_exec().kernel.enable_npu_megakernel
+    ):
         # A blocking copy would wait behind the previous forward's WAR barrier.
         cur_kv_lens = cur_kv_lens_cpu.to(device=batch.device, non_blocking=True)
         nxt_kv_lens = nxt_kv_lens_cpu.to(device=batch.device, non_blocking=True)

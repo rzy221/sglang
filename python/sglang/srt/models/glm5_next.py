@@ -125,6 +125,7 @@ from sglang.srt.multimodal.mm_utils import (
     run_dp_sharded_mrope_vision_model,
 )
 from sglang.srt.runtime_context import (
+    get_exec,
     get_forward,
     get_lora,
     get_mm,
@@ -885,7 +886,8 @@ class Glm5NextDecoderLayer(nn.Module):
                 hc_post=self.hc_post,
                 hc_ffn_post_pre=(
                     self.hc_ffn_post_pre
-                    if not is_npu() and is_cross_layer_mhc_fusion_enabled()
+                    if not (is_npu() and get_exec().kernel.enable_npu_megakernel)
+                    and is_cross_layer_mhc_fusion_enabled()
                     else None
                 ),
                 is_last_layer=terminal,
